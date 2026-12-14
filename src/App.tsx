@@ -250,6 +250,7 @@ export default function App() {
   const [joinCodeInput, setJoinCodeInput] = useState<string>('');
   const [familyMsg, setFamilyMsg] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [aiUsedThisMonth, setAiUsedThisMonth] = useState<number>(0);
 
   const [subscription, setSubscription] = useState<SubscriptionInfo>({
     plan: 'free',
@@ -341,6 +342,7 @@ export default function App() {
       ensureFamilyAndLoadData();
     } else if (!session) {
       setFamilyId(null);
+      setAiUsedThisMonth(0);
       setSnapshot(null);
       setCategories([]);
       setTransactions([]);
@@ -398,13 +400,18 @@ export default function App() {
     if (!fId) return;
     setFamilyId(fId);
 
-    // Leggi codice invito famiglia
+    // Leggi codice invito famiglia e consumo AI mensile salvato su DB
+    const currentMonthKey = new Date().toISOString().slice(0, 7);
     const { data: famRow } = await supabase
       .from('families')
-      .select('invite_code')
+      .select('invite_code, ai_usage_month, ai_usage_count')
       .eq('id', fId)
       .maybeSingle();
+
     if (famRow?.invite_code) setInviteCode(famRow.invite_code);
+    setAiUsedThisMonth(
+      famRow?.ai_usage_month === currentMonthKey ? Number(famRow?.ai_usage_count || 0) : 0
+    );
 
     // Leggi stato abbonamento SaaS
     const { data: subRow } = await supabase
@@ -839,8 +846,7 @@ export default function App() {
     const question = customPrompt ?? chatInput;
     if (!question.trim() || !familyId || aiLoading) return;
 
-    const userTurnsCount = messages.filter((m) => m.role === 'user').length;
-    if (!isPro && userTurnsCount >= FREE_LIMITS.maxAiMessagesPerMonth) {
+    if (!isPro && aiUsedThisMonth >= FREE_LIMITS.maxAiMessagesPerMonth) {
       openPricingWithReason(
         `Hai raggiunto le ${FREE_LIMITS.maxAiMessagesPerMonth} domande incluse nel Piano Base. Passa a Pro per domande illimitate al Coach AI.`
       );
@@ -858,18 +864,33 @@ export default function App() {
 
     if (error) {
       let detail = error.message;
+      let errCode = '';
       try {
         if (error.context && typeof error.context.json === 'function') {
           const body = await error.context.json();
           if (body?.error) detail = body.error;
+          if (body?.code) errCode = body.code;
         }
       } catch {
         // mantiene il messaggio standard
       }
+
+      if (errCode === 'FREE_AI_LIMIT_REACHED') {
+        setAiUsedThisMonth(FREE_LIMITS.maxAiMessagesPerMonth);
+        openPricingWithReason(detail);
+      }
+
       setMessages((prev) => [...prev, { role: 'ai', text: `Errore: ${detail}` }]);
     } else if (data?.error) {
+      if (data?.code === 'FREE_AI_LIMIT_REACHED') {
+        setAiUsedThisMonth(FREE_LIMITS.maxAiMessagesPerMonth);
+        openPricingWithReason(data.error);
+      }
       setMessages((prev) => [...prev, { role: 'ai', text: `Errore: ${data.error}` }]);
     } else {
+      if (!isPro) {
+        setAiUsedThisMonth((prev) => Math.min(FREE_LIMITS.maxAiMessagesPerMonth, prev + 1));
+      }
       setMessages((prev) => [
         ...prev,
         { role: 'ai', text: data?.reply || 'Nessuna risposta ricevuta.' },
@@ -1152,6 +1173,8 @@ export default function App() {
   const visibleTransactions = transactions.filter((t) =>
     txFilter === 'all' ? true : t.type === txFilter
   );
+
+  const remainingAiQuestions = Math.max(0, FREE_LIMITS.maxAiMessagesPerMonth - aiUsedThisMonth);
 
   const renderTransactionForm = (compact = false) => (
     <form onSubmit={handleAddTransaction} className="space-y-3">
@@ -1656,12 +1679,7 @@ export default function App() {
                     }}
                     className="text-[11px] bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg text-amber-300 font-semibold cursor-pointer"
                   >
-                    {Math.max(
-                      0,
-                      FREE_LIMITS.maxAiMessagesPerMonth -
-                        messages.filter((m) => m.role === 'user').length
-                    )}{' '}
-                    domande rimaste
+                    {remainingAiQuestions} {remainingAiQuestions === 1 ? 'domanda rimasta' : 'domande rimaste'}
                   </button>
                 )}
               </div>

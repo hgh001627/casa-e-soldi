@@ -6,6 +6,8 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+const FREE_AI_LIMIT_PER_MONTH = 3;
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -18,12 +20,94 @@ serve(async (req) => {
       throw new Error("Messaggio o ID famiglia mancante.");
     }
 
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const authHeader = req.headers.get("Authorization") ?? "";
-    const supabaseClient = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-      { global: { headers: { Authorization: authHeader } } }
-    );
+
+    const supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+
+    const {
+      data: { user },
+      error: authErr,
+    } = await supabaseClient.auth.getUser();
+
+    if (authErr || !user) {
+      return new Response(
+        JSON.stringify({ error: "Sessione non valida. Effettua nuovamente l'accesso." }),
+        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const { data: memberRow, error: memberErr } = await supabaseClient
+      .from("family_members")
+      .select("family_id")
+      .eq("family_id", familyId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (memberErr || !memberRow) {
+      return new Response(
+        JSON.stringify({ error: "Non hai i permessi per accedere a questa famiglia." }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const currentMonthKey = new Date().toISOString().slice(0, 7);
+
+    const { data: subData } = await supabaseAdmin
+      .from("subscriptions")
+      .select("plan, status")
+      .eq("family_id", familyId)
+      .maybeSingle();
+
+    const isPro =
+      subData?.plan === "pro" &&
+      (subData?.status === "active" || subData?.status === "trialing");
+
+    if (!isPro) {
+      const { data: famData, error: famErr } = await supabaseAdmin
+        .from("families")
+        .select("ai_usage_month, ai_usage_count")
+        .eq("id", familyId)
+        .single();
+
+      if (famErr || !famData) {
+        return new Response(
+          JSON.stringify({ error: "Impossibile verificare il piano della famiglia." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const usedThisMonth =
+        famData.ai_usage_month === currentMonthKey ? Number(famData.ai_usage_count || 0) : 0;
+
+      if (usedThisMonth >= FREE_AI_LIMIT_PER_MONTH) {
+        return new Response(
+          JSON.stringify({
+            error: `Hai raggiunto il limite di ${FREE_AI_LIMIT_PER_MONTH} domande mensili al Coach AI del Piano Base. Passa a Casa & Soldi Pro per domande illimitate.`,
+            code: "FREE_AI_LIMIT_REACHED",
+          }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const { error: updateUsageErr } = await supabaseAdmin
+        .from("families")
+        .update({
+          ai_usage_month: currentMonthKey,
+          ai_usage_count: usedThisMonth + 1,
+        })
+        .eq("id", familyId);
+
+      if (updateUsageErr) {
+        throw updateUsageErr;
+      }
+    }
 
     const { data: snapshot, error } = await supabaseClient.rpc(
       "get_family_financial_snapshot",

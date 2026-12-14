@@ -22,6 +22,12 @@ import {
   X,
   ArrowUpRight,
   ArrowDownRight,
+  Crown,
+  Users,
+  Copy,
+  KeyRound,
+  CreditCard,
+  Lock,
 } from 'lucide-react';
 
 interface Snapshot {
@@ -71,7 +77,21 @@ interface SavingsGoal {
   target_date: string | null;
 }
 
+interface SubscriptionInfo {
+  plan: 'free' | 'pro';
+  status: string;
+  current_period_end: string | null;
+  stripe_customer_id: string | null;
+}
+
 type MobileTab = 'home' | 'movimenti' | 'pianifica' | 'coach';
+type AuthMode = 'login' | 'signup' | 'forgot' | 'reset_password';
+
+const FREE_LIMITS = {
+  maxBills: 2,
+  maxGoals: 1,
+  maxAiMessagesPerMonth: 5,
+};
 
 const FALLBACK_COLORS = [
   '#059669',
@@ -205,16 +225,38 @@ function ExpenseDonutChart({
 
 export default function App() {
   const [session, setSession] = useState<any>(null);
+  const [authMode, setAuthMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [isSignUp, setIsSignUp] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authMsg, setAuthMsg] = useState('');
+  const [authMsgType, setAuthMsgType] = useState<'info' | 'error'>('info');
 
   const [activeTab, setActiveTab] = useState<MobileTab>('home');
   const [quickModalOpen, setQuickModalOpen] = useState(false);
 
+  // Modali SaaS, Famiglia e Legali
+  const [pricingModalOpen, setPricingModalOpen] = useState(false);
+  const [familyModalOpen, setFamilyModalOpen] = useState(false);
+  const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
+  const [checkoutBanner, setCheckoutBanner] = useState<'success' | 'cancel' | null>(null);
+  const [billingLoading, setBillingLoading] = useState(false);
+
+  // Dati app & SaaS
   const [familyId, setFamilyId] = useState<string | null>(null);
+  const [inviteCode, setInviteCode] = useState<string>('');
+  const [joinCodeInput, setJoinCodeInput] = useState<string>('');
+  const [familyMsg, setFamilyMsg] = useState<string>('');
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const [subscription, setSubscription] = useState<SubscriptionInfo>({
+    plan: 'free',
+    status: 'active',
+    current_period_end: null,
+    stripe_customer_id: null,
+  });
+
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -222,6 +264,7 @@ export default function App() {
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
 
+  // Form nuova transazione
   const [txType, setTxType] = useState<'expense' | 'income'>('expense');
   const [txAmount, setTxAmount] = useState('');
   const [txDesc, setTxDesc] = useState('');
@@ -229,6 +272,7 @@ export default function App() {
   const [savingTx, setSavingTx] = useState(false);
   const [txError, setTxError] = useState('');
 
+  // Form nuova bolletta
   const [billTitle, setBillTitle] = useState('');
   const [billAmount, setBillAmount] = useState('');
   const [billDueDay, setBillDueDay] = useState<string>(() =>
@@ -237,15 +281,18 @@ export default function App() {
   const [savingBill, setSavingBill] = useState(false);
   const [billError, setBillError] = useState('');
 
+  // Modifica budget categoria
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingBudgetValue, setEditingBudgetValue] = useState('');
 
+  // Form nuovo obiettivo
   const [goalName, setGoalName] = useState('');
   const [goalTarget, setGoalTarget] = useState('');
   const [goalInitial, setGoalInitial] = useState('');
   const [savingGoal, setSavingGoal] = useState(false);
   const [goalError, setGoalError] = useState('');
 
+  // Chat Assistente AI
   const [chatInput, setChatInput] = useState('');
   const [messages, setMessages] = useState<{ role: 'user' | 'ai'; text: string }[]>([
     {
@@ -255,24 +302,36 @@ export default function App() {
   ]);
   const [aiLoading, setAiLoading] = useState(false);
 
+  const isPro = subscription.plan === 'pro' && (subscription.status === 'active' || subscription.status === 'trialing');
+
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const checkoutResult = params.get('checkout');
+    if (checkoutResult === 'success' || checkoutResult === 'cancel') {
+      setCheckoutBanner(checkoutResult);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
     });
 
     const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+      data: { subscription: authSub },
+    } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session);
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthMode('reset_password');
+      }
     });
 
-    return () => subscription.unsubscribe();
+    return () => authSub.unsubscribe();
   }, []);
 
   useEffect(() => {
-    if (session?.user) {
-      loadFamilyData();
-    } else {
+    if (session?.user && authMode !== 'reset_password') {
+      ensureFamilyAndLoadData();
+    } else if (!session) {
       setFamilyId(null);
       setSnapshot(null);
       setCategories([]);
@@ -280,7 +339,7 @@ export default function App() {
       setBills([]);
       setGoals([]);
     }
-  }, [session]);
+  }, [session, authMode]);
 
   useEffect(() => {
     if (categories.length === 0) return;
@@ -290,18 +349,77 @@ export default function App() {
     }
   }, [txType, categories, txCategoryId]);
 
-  async function loadFamilyData() {
+  async function ensureFamilyAndLoadData() {
     if (!session?.user) return;
 
-    const { data: memberData, error: memberError } = await supabase
+    let { data: memberData } = await supabase
       .from('family_members')
       .select('family_id')
       .eq('user_id', session.user.id)
       .maybeSingle();
 
-    if (memberError || !memberData?.family_id) return;
-    const fId = memberData.family_id;
+    let fId = memberData?.family_id ?? null;
+
+    // Onboarding automatico se il nuovo utente non ha ancora una famiglia
+    if (!fId) {
+      const { data: newFam, error: famErr } = await supabase
+        .from('families')
+        .insert({ name: 'La Mia Famiglia' })
+        .select('id')
+        .single();
+
+      if (!famErr && newFam?.id) {
+        fId = newFam.id;
+        await supabase.from('family_members').insert({
+          family_id: fId,
+          user_id: session.user.id,
+          role: 'owner',
+        });
+
+        await supabase.from('categories').insert([
+          { family_id: fId, name: 'Stipendio / Entrate', type: 'income', color: '#059669' },
+          { family_id: fId, name: 'Affitto o Mutuo', type: 'expense', color: '#e11d48' },
+          { family_id: fId, name: 'Spesa Alimentare', type: 'expense', color: '#3b82f6' },
+          { family_id: fId, name: 'Bollette e Utenze', type: 'expense', color: '#f59e0b' },
+          { family_id: fId, name: 'Trasporti e Auto', type: 'expense', color: '#8b5cf6' },
+          { family_id: fId, name: 'Svago e Ristoranti', type: 'expense', color: '#ec4899' },
+        ]);
+      }
+    }
+
+    if (!fId) return;
     setFamilyId(fId);
+
+    // Leggi codice invito famiglia
+    const { data: famRow } = await supabase
+      .from('families')
+      .select('invite_code')
+      .eq('id', fId)
+      .maybeSingle();
+    if (famRow?.invite_code) setInviteCode(famRow.invite_code);
+
+    // Leggi stato abbonamento SaaS
+    const { data: subRow } = await supabase
+      .from('subscriptions')
+      .select('plan, status, current_period_end, stripe_customer_id')
+      .eq('family_id', fId)
+      .maybeSingle();
+
+    if (subRow) {
+      setSubscription({
+        plan: subRow.plan === 'pro' ? 'pro' : 'free',
+        status: subRow.status || 'active',
+        current_period_end: subRow.current_period_end,
+        stripe_customer_id: subRow.stripe_customer_id,
+      });
+    } else {
+      setSubscription({
+        plan: 'free',
+        status: 'active',
+        current_period_end: null,
+        stripe_customer_id: null,
+      });
+    }
 
     const { data: snapData } = await supabase.rpc('get_family_financial_snapshot', {
       p_family_id: fId,
@@ -355,16 +473,131 @@ export default function App() {
     e.preventDefault();
     setAuthLoading(true);
     setAuthMsg('');
+    setAuthMsgType('info');
 
-    if (isSignUp) {
-      const { error } = await supabase.auth.signUp({ email, password });
-      if (error) setAuthMsg(error.message);
-      else setAuthMsg('Account creato! Controlla la tua email o accedi subito.');
+    if (authMode === 'signup') {
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { emailRedirectTo: window.location.origin },
+      });
+      if (error) {
+        setAuthMsgType('error');
+        setAuthMsg(error.message);
+      } else {
+        setAuthMsg('Account creato! Controlla la tua email o accedi subito.');
+      }
+    } else if (authMode === 'forgot') {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin,
+      });
+      if (error) {
+        setAuthMsgType('error');
+        setAuthMsg(error.message);
+      } else {
+        setAuthMsg(
+          'Ti abbiamo inviato un’email con il link per impostare una nuova password. Controlla anche la cartella Spam.'
+        );
+      }
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) setAuthMsg(error.message);
+      if (error) {
+        setAuthMsgType('error');
+        setAuthMsg(error.message);
+      }
     }
     setAuthLoading(false);
+  }
+
+  async function handleUpdatePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthMsg('');
+
+    if (newPassword.length < 6) {
+      setAuthMsgType('error');
+      setAuthMsg('La nuova password deve avere almeno 6 caratteri.');
+      setAuthLoading(false);
+      return;
+    }
+
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setAuthLoading(false);
+
+    if (error) {
+      setAuthMsgType('error');
+      setAuthMsg(error.message);
+    } else {
+      setNewPassword('');
+      setAuthMode('login');
+      await ensureFamilyAndLoadData();
+    }
+  }
+
+  async function handleStartUpgrade() {
+    if (!familyId || !session?.user) return;
+    setBillingLoading(true);
+
+    const { data, error } = await supabase.functions.invoke('create-checkout-session', {
+      body: {
+        familyId,
+        email: session.user.email,
+        returnUrl: window.location.origin,
+      },
+    });
+
+    setBillingLoading(false);
+
+    if (error || !data?.url) {
+      alert(
+        data?.error ||
+          error?.message ||
+          'Impossibile avviare il pagamento Stripe. Verifica la configurazione delle chiavi.'
+      );
+      return;
+    }
+
+    window.location.href = data.url;
+  }
+
+  async function handleOpenBillingPortal() {
+    if (!familyId) return;
+    setBillingLoading(true);
+
+    const { data, error } = await supabase.functions.invoke('create-portal-session', {
+      body: {
+        familyId,
+        returnUrl: window.location.origin,
+      },
+    });
+
+    setBillingLoading(false);
+
+    if (error || !data?.url) {
+      alert(data?.error || error?.message || 'Impossibile aprire il portale fatturazione.');
+      return;
+    }
+
+    window.location.href = data.url;
+  }
+
+  async function handleJoinFamily(e: React.FormEvent) {
+    e.preventDefault();
+    setFamilyMsg('');
+    if (!joinCodeInput.trim()) return;
+
+    const { error } = await supabase.rpc('join_family_by_code', {
+      p_invite_code: joinCodeInput.trim(),
+    });
+
+    if (error) {
+      setFamilyMsg(`Errore: ${error.message}`);
+      return;
+    }
+
+    setJoinCodeInput('');
+    setFamilyMsg('Ti sei unito con successo al bilancio condiviso!');
+    await ensureFamilyAndLoadData();
   }
 
   async function handleAddTransaction(e: React.FormEvent) {
@@ -398,7 +631,7 @@ export default function App() {
     setTxAmount('');
     setTxDesc('');
     setQuickModalOpen(false);
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handleDeleteTransaction(id: string) {
@@ -408,13 +641,19 @@ export default function App() {
       setTxError(`Errore eliminazione: ${error.message}`);
       return;
     }
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handleAddBill(e: React.FormEvent) {
     e.preventDefault();
     setBillError('');
     if (!familyId || !billTitle.trim() || !billAmount) return;
+
+    if (!isPro && bills.length >= FREE_LIMITS.maxBills) {
+      setPricingModalOpen(true);
+      return;
+    }
+
     setSavingBill(true);
 
     const parsedAmount = parseFloat(billAmount.replace(',', '.'));
@@ -451,7 +690,7 @@ export default function App() {
 
     setBillTitle('');
     setBillAmount('');
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handlePayBill(bill: RecurringBill) {
@@ -484,7 +723,7 @@ export default function App() {
       setBillError(`Bolletta segnata pagata, ma errore movimento: ${insertErr.message}`);
     }
 
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handleDeleteBill(id: string) {
@@ -494,7 +733,7 @@ export default function App() {
       setBillError(`Errore eliminazione scadenza: ${error.message}`);
       return;
     }
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handleSaveCategoryBudget(categoryId: string) {
@@ -508,13 +747,19 @@ export default function App() {
 
     setEditingCatId(null);
     setEditingBudgetValue('');
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handleAddGoal(e: React.FormEvent) {
     e.preventDefault();
     setGoalError('');
     if (!familyId || !goalName.trim() || !goalTarget) return;
+
+    if (!isPro && goals.length >= FREE_LIMITS.maxGoals) {
+      setPricingModalOpen(true);
+      return;
+    }
+
     setSavingGoal(true);
 
     const target = parseFloat(goalTarget.replace(',', '.'));
@@ -542,7 +787,7 @@ export default function App() {
     setGoalName('');
     setGoalTarget('');
     setGoalInitial('');
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handleContributeGoal(goal: SavingsGoal, addAmount: number) {
@@ -557,7 +802,7 @@ export default function App() {
       setGoalError(`Errore aggiornamento salvadanaio: ${error.message}`);
       return;
     }
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handleDeleteGoal(id: string) {
@@ -567,12 +812,18 @@ export default function App() {
       setGoalError(`Errore eliminazione obiettivo: ${error.message}`);
       return;
     }
-    await loadFamilyData();
+    await ensureFamilyAndLoadData();
   }
 
   async function handleAskAI(customPrompt?: string) {
     const question = customPrompt ?? chatInput;
     if (!question.trim() || !familyId || aiLoading) return;
+
+    const userTurnsCount = messages.filter((m) => m.role === 'user').length;
+    if (!isPro && userTurnsCount >= FREE_LIMITS.maxAiMessagesPerMonth) {
+      setPricingModalOpen(true);
+      return;
+    }
 
     const currentHistory = [...messages];
     setMessages((prev) => [...prev, { role: 'user', text: question }]);
@@ -606,11 +857,61 @@ export default function App() {
     setAiLoading(false);
   }
 
+  // SCHERMATA IMPOSTAZIONE NUOVA PASSWORD (DOPO CLICK SU EMAIL DI RECUPERO)
+  if (session && authMode === 'reset_password') {
+    return (
+      <div className="min-h-screen bg-gradient-to-b from-emerald-800 via-emerald-700 to-slate-900 flex flex-col justify-center p-5 text-white">
+        <div className="max-w-md w-full mx-auto bg-white text-slate-800 rounded-3xl shadow-xl p-6 sm:p-8">
+          <div className="inline-flex items-center gap-2 bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-xl text-xs font-semibold mb-4">
+            <KeyRound className="w-4 h-4" />
+            Recupero Account
+          </div>
+          <h2 className="text-xl font-bold text-slate-900 mb-1">Imposta la nuova password</h2>
+          <p className="text-xs text-slate-500 mb-5">
+            Scegli una nuova password sicura per accedere al tuo spazio Casa & Soldi.
+          </p>
+
+          <form onSubmit={handleUpdatePassword} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Nuova Password
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3.5 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                placeholder="Minimo 6 caratteri"
+              />
+            </div>
+
+            {authMsg && (
+              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 p-3 rounded-xl">
+                {authMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={authLoading}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-xl transition cursor-pointer"
+            >
+              {authLoading ? 'Salvataggio...' : 'Salva Nuova Password e Entra'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // SCHERMATA DI LOGIN / REGISTRAZIONE / RECUPERO PASSWORD
   if (!session) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-emerald-800 via-emerald-700 to-slate-900 flex flex-col justify-between p-5 text-white">
-        <div className="max-w-md w-full mx-auto pt-8">
-          <div className="inline-flex items-center gap-2.5 bg-white/15 backdrop-blur-xs px-3.5 py-2 rounded-2xl mb-6">
+        <div className="max-w-md w-full mx-auto pt-6">
+          <div className="inline-flex items-center gap-2.5 bg-white/15 backdrop-blur-xs px-3.5 py-2 rounded-2xl mb-5">
             <Wallet className="w-6 h-6 text-emerald-200" />
             <span className="font-bold text-lg tracking-tight">Casa & Soldi</span>
           </div>
@@ -625,11 +926,17 @@ export default function App() {
 
         <div className="max-w-md w-full mx-auto bg-white text-slate-800 rounded-3xl shadow-xl p-6 sm:p-8 my-6">
           <h2 className="text-lg font-bold text-slate-900 mb-1">
-            {isSignUp ? 'Crea il tuo spazio famiglia' : 'Bentornato'}
+            {authMode === 'signup'
+              ? 'Crea il tuo spazio famiglia'
+              : authMode === 'forgot'
+              ? 'Recupera la password'
+              : 'Bentornato'}
           </h2>
           <p className="text-xs text-slate-500 mb-5">
-            {isSignUp
+            {authMode === 'signup'
               ? 'Registrati gratis in 30 secondi'
+              : authMode === 'forgot'
+              ? 'Inserisci la tua email per ricevere il link di ripristino'
               : 'Accedi per gestire spese, bollette e obiettivi'}
           </p>
 
@@ -645,21 +952,44 @@ export default function App() {
                 placeholder="nome@esempio.it"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Password</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3.5 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                placeholder="Minimo 6 caratteri"
-              />
-            </div>
+
+            {authMode !== 'forgot' && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-600">Password</label>
+                  {authMode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMsg('');
+                        setAuthMode('forgot');
+                      }}
+                      className="text-xs font-medium text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      Password dimenticata?
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3.5 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  placeholder="Minimo 6 caratteri"
+                />
+              </div>
+            )}
 
             {authMsg && (
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 p-3 rounded-xl">
+              <p
+                className={`text-xs p-3 rounded-xl border ${
+                  authMsgType === 'error'
+                    ? 'text-rose-800 bg-rose-50 border-rose-200'
+                    : 'text-emerald-900 bg-emerald-50 border-emerald-200'
+                }`}
+              >
                 {authMsg}
               </p>
             )}
@@ -669,22 +999,68 @@ export default function App() {
               disabled={authLoading}
               className="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-semibold py-3 rounded-xl transition cursor-pointer shadow-sm"
             >
-              {authLoading ? 'Attendere...' : isSignUp ? 'Inizia Ora Gratis' : 'Accedi'}
+              {authLoading
+                ? 'Attendere...'
+                : authMode === 'signup'
+                ? 'Inizia Ora Gratis'
+                : authMode === 'forgot'
+                ? 'Invia Link di Recupero'
+                : 'Accedi'}
             </button>
           </form>
 
+          <div className="mt-5 space-y-2 text-center">
+            {authMode === 'forgot' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMsg('');
+                  setAuthMode('login');
+                }}
+                className="text-xs font-medium text-slate-600 hover:text-emerald-700 cursor-pointer"
+              >
+                ← Torna al login
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMsg('');
+                  setAuthMode(authMode === 'signup' ? 'login' : 'signup');
+                }}
+                className="text-xs font-medium text-slate-600 hover:text-emerald-700 cursor-pointer"
+              >
+                {authMode === 'signup'
+                  ? 'Hai già un account? Accedi'
+                  : 'Non hai ancora un account? Registrati gratis'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="text-center text-[11px] text-emerald-200/80 pb-2 space-x-3">
+          <span>Casa & Soldi</span>
+          <span>•</span>
           <button
             type="button"
-            onClick={() => setIsSignUp(!isSignUp)}
-            className="w-full text-center text-xs font-medium text-slate-600 hover:text-emerald-700 mt-5 cursor-pointer"
+            onClick={() => setLegalModal('privacy')}
+            className="underline hover:text-white cursor-pointer"
           >
-            {isSignUp ? 'Hai già un account? Accedi' : 'Non hai ancora un account? Registrati gratis'}
+            Privacy Policy
+          </button>
+          <span>•</span>
+          <button
+            type="button"
+            onClick={() => setLegalModal('terms')}
+            className="underline hover:text-white cursor-pointer"
+          >
+            Termini di Servizio
           </button>
         </div>
 
-        <p className="text-center text-[11px] text-emerald-200/80 pb-2">
-          Casa & Soldi • Gestione Bilancio Familiare Sicura
-        </p>
+        {legalModal && (
+          <LegalModal type={legalModal} onClose={() => setLegalModal(null)} />
+        )}
       </div>
     );
   }
@@ -693,7 +1069,6 @@ export default function App() {
   const totalUpcomingBills = bills.reduce((acc, b) => acc + Number(b.estimated_amount || 0), 0);
   const totalGoalsSaved = goals.reduce((acc, g) => acc + Number(g.current_amount || 0), 0);
 
-  // Calcolo dai movimenti del mese corrente con fallback sicuro rispetto allo snapshot RPC
   const now = new Date();
   const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
@@ -848,32 +1223,88 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 pb-24 lg:pb-10">
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 py-3.5 flex items-center justify-between">
-        <div className="flex items-center gap-2 text-emerald-700 font-bold text-lg sm:text-xl">
+      {/* Top App Bar */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3 sm:px-6 py-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-emerald-700 font-bold text-base sm:text-xl shrink-0">
           <div className="bg-emerald-600 text-white p-1.5 rounded-xl">
             <Wallet className="w-5 h-5" />
           </div>
           <span>Casa & Soldi</span>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-slate-500 hidden md:inline">{session.user.email}</span>
+
+        <div className="flex items-center gap-1.5 sm:gap-2.5">
+          {/* Badge Piano SaaS */}
+          {isPro ? (
+            <button
+              type="button"
+              onClick={() => setPricingModalOpen(true)}
+              className="flex items-center gap-1 bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+            >
+              <Crown className="w-3.5 h-3.5 text-amber-600" />
+              <span>PRO</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPricingModalOpen(true)}
+              className="flex items-center gap-1 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>Passa a Pro</span>
+            </button>
+          )}
+
+          {/* Pulsante Famiglia */}
+          <button
+            type="button"
+            onClick={() => setFamilyModalOpen(true)}
+            title="Gestisci Famiglia"
+            className="flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-emerald-700 bg-slate-100 hover:bg-emerald-50 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+          >
+            <Users className="w-4 h-4" />
+            <span className="hidden sm:inline">Famiglia</span>
+          </button>
+
+          <span className="text-xs text-slate-500 hidden lg:inline">{session.user.email}</span>
+
           <button
             type="button"
             onClick={() => supabase.auth.signOut()}
-            className="flex items-center gap-1.5 text-xs sm:text-sm font-medium text-slate-600 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 px-3 py-1.5 rounded-xl transition cursor-pointer"
+            className="flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
-            <span>Esci</span>
+            <span className="hidden sm:inline">Esci</span>
           </button>
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
-        <section
-          className={`${
-            activeTab === 'home' ? 'block' : 'hidden lg:block'
-          } space-y-4`}
-        >
+        {/* Banner esito pagamento Stripe */}
+        {checkoutBanner && (
+          <div
+            className={`p-4 rounded-2xl border flex items-center justify-between gap-3 text-xs sm:text-sm ${
+              checkoutBanner === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <span className="font-medium">
+              {checkoutBanner === 'success'
+                ? '🎉 Pagamento completato! Benvenuto in Casa & Soldi Pro: tutte le funzioni sono ora sbloccate.'
+                : 'Pagamento annullato. Puoi passare a Casa & Soldi Pro in qualsiasi momento.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCheckoutBanner(null)}
+              className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* HERO CARD + 3 KPI */}
+        <section className={`${activeTab === 'home' ? 'block' : 'hidden lg:block'} space-y-4`}>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div className="lg:col-span-5 bg-gradient-to-br from-emerald-700 via-emerald-700 to-emerald-900 text-white p-5 sm:p-6 rounded-2xl shadow-md flex flex-col justify-between">
               <div>
@@ -967,6 +1398,7 @@ export default function App() {
         </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* COLONNA SINISTRA */}
           <div className="lg:col-span-5 space-y-6">
             <div
               className={`${
@@ -990,9 +1422,16 @@ export default function App() {
                   <Receipt className="w-4 h-4 text-amber-500" />
                   Bollette & Scadenze in Arrivo
                 </h3>
-                <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full">
-                  € {totalUpcomingBills.toFixed(2)}
-                </span>
+                <div className="flex items-center gap-2">
+                  {!isPro && (
+                    <span className="text-[11px] text-slate-400">
+                      {bills.length}/{FREE_LIMITS.maxBills} Free
+                    </span>
+                  )}
+                  <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full">
+                    € {totalUpcomingBills.toFixed(2)}
+                  </span>
+                </div>
               </div>
 
               <form onSubmit={handleAddBill} className="grid grid-cols-12 gap-2">
@@ -1029,9 +1468,18 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={savingBill}
-                  className="col-span-12 bg-amber-500 hover:bg-amber-600 text-white py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer"
+                  className="col-span-12 bg-amber-500 hover:bg-amber-600 text-white py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  {savingBill ? 'Aggiunta...' : '+ Accantona Bolletta / Scadenza'}
+                  {!isPro && bills.length >= FREE_LIMITS.maxBills ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Sblocca Bollette Illimitate (Pro)</span>
+                    </>
+                  ) : savingBill ? (
+                    'Aggiunta...'
+                  ) : (
+                    '+ Accantona Bolletta / Scadenza'
+                  )}
                 </button>
               </form>
 
@@ -1148,20 +1596,37 @@ export default function App() {
             </div>
           </div>
 
+          {/* COLONNA DESTRA */}
           <div className="lg:col-span-7 space-y-6">
             <div
               className={`${
                 activeTab === 'coach' ? 'flex' : 'hidden lg:flex'
               } bg-white rounded-2xl border border-slate-200 shadow-2xs flex-col h-[calc(100vh-11rem)] min-h-[460px] lg:h-[500px]`}
             >
-              <div className="p-4 border-b border-slate-200 flex items-center gap-2.5 bg-slate-900 text-white rounded-t-2xl">
-                <div className="bg-emerald-500/20 p-2 rounded-xl">
-                  <Sparkles className="w-5 h-5 text-emerald-400" />
+              <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-900 text-white rounded-t-2xl">
+                <div className="flex items-center gap-2.5">
+                  <div className="bg-emerald-500/20 p-2 rounded-xl">
+                    <Sparkles className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <div>
+                    <h2 className="font-bold text-sm">Casa & Soldi Assistant</h2>
+                    <p className="text-xs text-slate-300">Coach finanziario in tempo reale</p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="font-bold text-sm">Casa & Soldi Assistant</h2>
-                  <p className="text-xs text-slate-300">Coach finanziario in tempo reale</p>
-                </div>
+                {!isPro && (
+                  <button
+                    type="button"
+                    onClick={() => setPricingModalOpen(true)}
+                    className="text-[11px] bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg text-amber-300 font-semibold cursor-pointer"
+                  >
+                    {Math.max(
+                      0,
+                      FREE_LIMITS.maxAiMessagesPerMonth -
+                        messages.filter((m) => m.role === 'user').length
+                    )}{' '}
+                    domande rimaste
+                  </button>
+                )}
               </div>
 
               <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50/60">
@@ -1330,9 +1795,16 @@ export default function App() {
                   <PiggyBank className="w-4 h-4 text-emerald-600" />
                   Obiettivi di Risparmio
                 </h3>
-                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
-                  Accantonati: € {totalGoalsSaved.toFixed(2)}
-                </span>
+                <div className="flex items-center gap-2">
+                  {!isPro && (
+                    <span className="text-[11px] text-slate-400">
+                      {goals.length}/{FREE_LIMITS.maxGoals} Free
+                    </span>
+                  )}
+                  <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
+                    Accantonati: € {totalGoalsSaved.toFixed(2)}
+                  </span>
+                </div>
               </div>
 
               <form onSubmit={handleAddGoal} className="grid grid-cols-12 gap-2">
@@ -1366,9 +1838,18 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={savingGoal}
-                  className="col-span-12 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer"
+                  className="col-span-12 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  {savingGoal ? 'Salvataggio...' : '+ Crea Nuovo Obiettivo'}
+                  {!isPro && goals.length >= FREE_LIMITS.maxGoals ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Sblocca Obiettivi Illimitati (Pro)</span>
+                    </>
+                  ) : savingGoal ? (
+                    'Salvataggio...'
+                  ) : (
+                    '+ Crea Nuovo Obiettivo'
+                  )}
                 </button>
               </form>
 
@@ -1437,8 +1918,30 @@ export default function App() {
             </div>
           </div>
         </div>
+
+        {/* Footer legale */}
+        <footer className="pt-4 pb-2 text-center text-xs text-slate-400 space-x-3">
+          <span>Casa & Soldi SaaS</span>
+          <span>•</span>
+          <button
+            type="button"
+            onClick={() => setLegalModal('privacy')}
+            className="hover:text-slate-600 underline cursor-pointer"
+          >
+            Privacy Policy
+          </button>
+          <span>•</span>
+          <button
+            type="button"
+            onClick={() => setLegalModal('terms')}
+            className="hover:text-slate-600 underline cursor-pointer"
+          >
+            Termini di Servizio
+          </button>
+        </footer>
       </main>
 
+      {/* MODALE RAPIDO AGGIUNGI MOVIMENTO */}
       {quickModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4">
@@ -1457,6 +1960,197 @@ export default function App() {
         </div>
       )}
 
+      {/* MODALE ABBONAMENTI SAAS (FREE VS PRO STRIPE) */}
+      {pricingModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="bg-amber-100 text-amber-700 p-2 rounded-xl">
+                  <Crown className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-lg">Casa & Soldi Pro</h3>
+                  <p className="text-xs text-slate-500">
+                    Un solo abbonamento valido per tutta la famiglia
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPricingModalOpen(false)}
+                className="p-1.5 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Piano Free */}
+              <div className="border border-slate-200 rounded-2xl p-4 space-y-3 bg-slate-50/50">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Piano Base
+                  </span>
+                  <p className="text-2xl font-extrabold text-slate-900 mt-1">
+                    € 0 <span className="text-xs font-normal text-slate-500">/mese</span>
+                  </p>
+                </div>
+                <ul className="text-xs text-slate-600 space-y-2">
+                  <li>✓ Movimenti entrate/uscite illimitati</li>
+                  <li>✓ Fino a {FREE_LIMITS.maxBills} bollette accantonate</li>
+                  <li>✓ {FREE_LIMITS.maxGoals} obiettivo di risparmio</li>
+                  <li>✓ {FREE_LIMITS.maxAiMessagesPerMonth} domande/mese al Coach AI</li>
+                </ul>
+              </div>
+
+              {/* Piano Pro */}
+              <div className="border-2 border-emerald-600 rounded-2xl p-4 space-y-3 bg-emerald-50/30 relative">
+                <span className="absolute -top-2.5 right-3 bg-emerald-600 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                  CONSIGLIATO
+                </span>
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                    Casa & Soldi Pro
+                  </span>
+                  <p className="text-2xl font-extrabold text-slate-900 mt-1">
+                    € 4,99 <span className="text-xs font-normal text-slate-500">/mese</span>
+                  </p>
+                </div>
+                <ul className="text-xs text-slate-700 space-y-2 font-medium">
+                  <li>✓ Coach Finanziario AI illimitato</li>
+                  <li>✓ Bollette e scadenze illimitate</li>
+                  <li>✓ Obiettivi di risparmio illimitati</li>
+                  <li>✓ Condivisione famiglia inclusa</li>
+                </ul>
+              </div>
+            </div>
+
+            {isPro ? (
+              <div className="space-y-3 pt-1">
+                <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 p-3.5 rounded-xl text-xs">
+                  Il tuo piano <strong>Casa & Soldi Pro</strong> è attivo.
+                  {subscription.current_period_end && (
+                    <>
+                      {' '}
+                      Prossimo rinnovo:{' '}
+                      <strong>
+                        {new Date(subscription.current_period_end).toLocaleDateString('it-IT')}
+                      </strong>
+                      .
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={billingLoading}
+                  onClick={handleOpenBillingPortal}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  {billingLoading ? 'Apertura portale...' : 'Gestisci Abbonamento e Fatture'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  disabled={billingLoading}
+                  onClick={handleStartUpgrade}
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-xl text-sm font-bold shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Crown className="w-4 h-4" />
+                  {billingLoading ? 'Reindirizzamento a Stripe...' : 'Attiva Casa & Soldi Pro'}
+                </button>
+                <p className="text-center text-[11px] text-slate-400">
+                  Pagamento sicuro con Stripe • Disdici quando vuoi con 1 clic
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODALE CONDIVISIONE FAMIGLIA */}
+      {familyModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="bg-emerald-100 text-emerald-700 p-2 rounded-xl">
+                  <Users className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-base">Spazio Famiglia</h3>
+                  <p className="text-xs text-slate-500">Condividi il bilancio con il tuo partner</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFamilyModalOpen(false)}
+                className="p-1.5 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+              <span className="text-xs font-semibold text-slate-600 block">
+                Il tuo codice invito famiglia
+              </span>
+              <div className="flex items-center justify-between gap-2">
+                <code className="text-lg font-extrabold tracking-widest text-emerald-700 bg-white px-3.5 py-2 rounded-xl border border-slate-200">
+                  {inviteCode || '--------'}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!inviteCode) return;
+                    navigator.clipboard.writeText(inviteCode);
+                    setCopiedCode(true);
+                    setTimeout(() => setCopiedCode(false), 2000);
+                  }}
+                  className="flex items-center gap-1.5 bg-slate-900 text-white px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {copiedCode ? 'Copiato!' : 'Copia'}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Invia questo codice al tuo partner: dopo essersi registrato potrà inserirlo qui sotto
+                per condividere entrate, spese e bollette.
+              </p>
+            </div>
+
+            <form onSubmit={handleJoinFamily} className="space-y-2.5 border-t border-slate-100 pt-4">
+              <label className="block text-xs font-semibold text-slate-700">
+                Hai ricevuto un codice invito? Unisciti a una famiglia
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                  placeholder="es. A1B2C3D4"
+                  className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm uppercase tracking-wider"
+                />
+                <button
+                  type="submit"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Unisciti
+                </button>
+              </div>
+              {familyMsg && <p className="text-xs text-emerald-700 font-medium">{familyMsg}</p>}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE PRIVACY / TERMINI */}
+      {legalModal && <LegalModal type={legalModal} onClose={() => setLegalModal(null)} />}
+
+      {/* BOTTOM NAVIGATION BAR MOBILE-FIRST */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around">
         <button
           type="button"
@@ -1511,6 +2205,64 @@ export default function App() {
           <span>Coach AI</span>
         </button>
       </nav>
+    </div>
+  );
+}
+
+function LegalModal({ type, onClose }: { type: 'privacy' | 'terms'; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white text-slate-800 w-full max-w-lg rounded-3xl p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <h3 className="font-bold text-slate-900 text-base">
+            {type === 'privacy' ? 'Informativa sulla Privacy (GDPR)' : 'Termini di Servizio'}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {type === 'privacy' ? (
+          <div className="text-xs text-slate-600 space-y-2.5 leading-relaxed">
+            <p>
+              <strong>1. Dati raccolti:</strong> Casa & Soldi tratta esclusivamente l’indirizzo email
+              per l’autenticazione e i dati finanziari inseriti volontariamente dall’utente (entrate,
+              spese, bollette e obiettivi di risparmio).
+            </p>
+            <p>
+              <strong>2. Pagamenti:</strong> I pagamenti degli abbonamenti Pro sono elaborati
+              direttamente da Stripe. Casa & Soldi non memorizza numeri di carta di credito sui
+              propri server.
+            </p>
+            <p>
+              <strong>3. Sicurezza e cancellazione:</strong> I dati sono protetti tramite
+              crittografia e Row-Level Security su Supabase. L’utente può richiedere la cancellazione
+              del proprio account e di tutti i dati associati in qualsiasi momento.
+            </p>
+          </div>
+        ) : (
+          <div className="text-xs text-slate-600 space-y-2.5 leading-relaxed">
+            <p>
+              <strong>1. Servizio:</strong> Casa & Soldi è uno strumento digitale di organizzazione e
+              pianificazione del bilancio familiare. Le risposte del Coach AI hanno scopo informativo
+              e non costituiscono consulenza finanziaria professionale.
+            </p>
+            <p>
+              <strong>2. Abbonamenti Pro:</strong> Il piano Pro prevede un rinnovo mensile
+              automatico gestibile o disdicibile in qualsiasi momento dal portale clienti senza
+              penali.
+            </p>
+            <p>
+              <strong>3. Responsabilità dell’utente:</strong> L’utente è responsabile della
+              custodia delle proprie credenziali e dell’utilizzo corretto del codice invito famiglia.
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -88,9 +88,9 @@ type MobileTab = 'home' | 'movimenti' | 'pianifica' | 'coach';
 type AuthMode = 'login' | 'signup' | 'forgot' | 'reset_password';
 
 const FREE_LIMITS = {
-  maxBills: 2,
+  maxBills: 1,
   maxGoals: 1,
-  maxAiMessagesPerMonth: 5,
+  maxAiMessagesPerMonth: 3,
 };
 
 const FALLBACK_COLORS = [
@@ -238,6 +238,7 @@ export default function App() {
 
   // Modali SaaS, Famiglia e Legali
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
   const [familyModalOpen, setFamilyModalOpen] = useState(false);
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
   const [checkoutBanner, setCheckoutBanner] = useState<'success' | 'cancel' | null>(null);
@@ -302,7 +303,14 @@ export default function App() {
   ]);
   const [aiLoading, setAiLoading] = useState(false);
 
-  const isPro = subscription.plan === 'pro' && (subscription.status === 'active' || subscription.status === 'trialing');
+  const isPro =
+    subscription.plan === 'pro' &&
+    (subscription.status === 'active' || subscription.status === 'trialing');
+
+  function openPricingWithReason(reason: string) {
+    setLimitNotice(reason);
+    setPricingModalOpen(true);
+  }
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -586,6 +594,14 @@ export default function App() {
     setFamilyMsg('');
     if (!joinCodeInput.trim()) return;
 
+    if (!isPro) {
+      setFamilyModalOpen(false);
+      openPricingWithReason(
+        'La condivisione del bilancio in famiglia è inclusa in Casa & Soldi Pro (4,99 €/mese).'
+      );
+      return;
+    }
+
     const { error } = await supabase.rpc('join_family_by_code', {
       p_invite_code: joinCodeInput.trim(),
     });
@@ -650,7 +666,9 @@ export default function App() {
     if (!familyId || !billTitle.trim() || !billAmount) return;
 
     if (!isPro && bills.length >= FREE_LIMITS.maxBills) {
-      setPricingModalOpen(true);
+      openPricingWithReason(
+        `Il Piano Base include ${FREE_LIMITS.maxBills} bolletta accantonata. Passa a Pro per proteggere tutte le scadenze della casa.`
+      );
       return;
     }
 
@@ -756,7 +774,9 @@ export default function App() {
     if (!familyId || !goalName.trim() || !goalTarget) return;
 
     if (!isPro && goals.length >= FREE_LIMITS.maxGoals) {
-      setPricingModalOpen(true);
+      openPricingWithReason(
+        `Il Piano Base include ${FREE_LIMITS.maxGoals} obiettivo di risparmio. Passa a Pro per creare salvadanai illimitati.`
+      );
       return;
     }
 
@@ -821,7 +841,9 @@ export default function App() {
 
     const userTurnsCount = messages.filter((m) => m.role === 'user').length;
     if (!isPro && userTurnsCount >= FREE_LIMITS.maxAiMessagesPerMonth) {
-      setPricingModalOpen(true);
+      openPricingWithReason(
+        `Hai raggiunto le ${FREE_LIMITS.maxAiMessagesPerMonth} domande incluse nel Piano Base. Passa a Pro per domande illimitate al Coach AI.`
+      );
       return;
     }
 
@@ -1058,9 +1080,7 @@ export default function App() {
           </button>
         </div>
 
-        {legalModal && (
-          <LegalModal type={legalModal} onClose={() => setLegalModal(null)} />
-        )}
+        {legalModal && <LegalModal type={legalModal} onClose={() => setLegalModal(null)} />}
       </div>
     );
   }
@@ -1237,7 +1257,10 @@ export default function App() {
           {isPro ? (
             <button
               type="button"
-              onClick={() => setPricingModalOpen(true)}
+              onClick={() => {
+                setLimitNotice(null);
+                setPricingModalOpen(true);
+              }}
               className="flex items-center gap-1 bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
             >
               <Crown className="w-3.5 h-3.5 text-amber-600" />
@@ -1246,7 +1269,10 @@ export default function App() {
           ) : (
             <button
               type="button"
-              onClick={() => setPricingModalOpen(true)}
+              onClick={() => {
+                setLimitNotice(null);
+                setPricingModalOpen(true);
+              }}
               className="flex items-center gap-1 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
             >
               <Crown className="w-3.5 h-3.5" />
@@ -1257,12 +1283,20 @@ export default function App() {
           {/* Pulsante Famiglia */}
           <button
             type="button"
-            onClick={() => setFamilyModalOpen(true)}
+            onClick={() => {
+              setFamilyMsg('');
+              setFamilyModalOpen(true);
+            }}
             title="Gestisci Famiglia"
             className="flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-emerald-700 bg-slate-100 hover:bg-emerald-50 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
           >
             <Users className="w-4 h-4" />
             <span className="hidden sm:inline">Famiglia</span>
+            {!isPro && (
+              <span className="hidden md:inline-flex items-center bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded-md">
+                PRO
+              </span>
+            )}
           </button>
 
           <span className="text-xs text-slate-500 hidden lg:inline">{session.user.email}</span>
@@ -1290,7 +1324,7 @@ export default function App() {
           >
             <span className="font-medium">
               {checkoutBanner === 'success'
-                ? '🎉 Pagamento completato! Benvenuto in Casa & Soldi Pro: tutte le funzioni sono ora sbloccate.'
+                ? 'Pagamento completato! Benvenuto in Casa & Soldi Pro: tutte le funzioni sono ora sbloccate.'
                 : 'Pagamento annullato. Puoi passare a Casa & Soldi Pro in qualsiasi momento.'}
             </span>
             <button
@@ -1616,7 +1650,10 @@ export default function App() {
                 {!isPro && (
                   <button
                     type="button"
-                    onClick={() => setPricingModalOpen(true)}
+                    onClick={() => {
+                      setLimitNotice(null);
+                      setPricingModalOpen(true);
+                    }}
                     className="text-[11px] bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg text-amber-300 font-semibold cursor-pointer"
                   >
                     {Math.max(
@@ -1985,6 +2022,13 @@ export default function App() {
               </button>
             </div>
 
+            {limitNotice && !isPro && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-start gap-2">
+                <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span>{limitNotice}</span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {/* Piano Free */}
               <div className="border border-slate-200 rounded-2xl p-4 space-y-3 bg-slate-50/50">
@@ -1998,7 +2042,7 @@ export default function App() {
                 </div>
                 <ul className="text-xs text-slate-600 space-y-2">
                   <li>✓ Movimenti entrate/uscite illimitati</li>
-                  <li>✓ Fino a {FREE_LIMITS.maxBills} bollette accantonate</li>
+                  <li>✓ Fino a {FREE_LIMITS.maxBills} bolletta accantonata</li>
                   <li>✓ {FREE_LIMITS.maxGoals} obiettivo di risparmio</li>
                   <li>✓ {FREE_LIMITS.maxAiMessagesPerMonth} domande/mese al Coach AI</li>
                 </ul>
@@ -2117,8 +2161,9 @@ export default function App() {
                 </button>
               </div>
               <p className="text-[11px] text-slate-400">
-                Invia questo codice al tuo partner: dopo essersi registrato potrà inserirlo qui sotto
-                per condividere entrate, spese e bollette.
+                {isPro
+                  ? 'Invia questo codice al tuo partner: dopo essersi registrato potrà inserirlo qui sotto per condividere entrate, spese e bollette.'
+                  : 'Condivisione familiare inclusa in Casa & Soldi Pro: passa a Pro per unirti a un bilancio condiviso.'}
               </p>
             </div>
 
@@ -2136,9 +2181,10 @@ export default function App() {
                 />
                 <button
                   type="submit"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
                 >
-                  Unisciti
+                  {!isPro && <Lock className="w-3.5 h-3.5" />}
+                  <span>{isPro ? 'Unisciti' : 'Sblocca Pro'}</span>
                 </button>
               </div>
               {familyMsg && <p className="text-xs text-emerald-700 font-medium">{familyMsg}</p>}

@@ -225,7 +225,7 @@ function ExpenseDonutChart({
 
 export default function App() {
   const [session, setSession] = useState<any>(null);
-  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [authMode, setAuthMode] = useState<AuthMode>('signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -370,7 +370,6 @@ export default function App() {
 
     let fId = memberData?.family_id ?? null;
 
-    // Onboarding automatico se il nuovo utente non ha ancora una famiglia
     if (!fId) {
       const { data: newFam, error: famErr } = await supabase
         .from('families')
@@ -400,7 +399,6 @@ export default function App() {
     if (!fId) return;
     setFamilyId(fId);
 
-    // Leggi codice invito famiglia e consumo AI mensile salvato su DB
     const currentMonthKey = new Date().toISOString().slice(0, 7);
     const { data: famRow } = await supabase
       .from('families')
@@ -413,7 +411,6 @@ export default function App() {
       famRow?.ai_usage_month === currentMonthKey ? Number(famRow?.ai_usage_count || 0) : 0
     );
 
-    // Leggi stato abbonamento SaaS
     const { data: subRow } = await supabase
       .from('subscriptions')
       .select('plan, status, current_period_end, stripe_customer_id')
@@ -889,7 +886,13 @@ export default function App() {
       setMessages((prev) => [...prev, { role: 'ai', text: `Errore: ${data.error}` }]);
     } else {
       if (!isPro) {
-        setAiUsedThisMonth((prev) => Math.min(FREE_LIMITS.maxAiMessagesPerMonth, prev + 1));
+        if (typeof data?.remaining === 'number') {
+          setAiUsedThisMonth(
+            Math.max(0, FREE_LIMITS.maxAiMessagesPerMonth - Number(data.remaining))
+          );
+        } else {
+          setAiUsedThisMonth((prev) => Math.min(FREE_LIMITS.maxAiMessagesPerMonth, prev + 1));
+        }
       }
       setMessages((prev) => [
         ...prev,
@@ -900,7 +903,7 @@ export default function App() {
     setAiLoading(false);
   }
 
-  // SCHERMATA IMPOSTAZIONE NUOVA PASSWORD (DOPO CLICK SU EMAIL DI RECUPERO)
+  // SCHERMATA IMPOSTAZIONE NUOVA PASSWORD
   if (session && authMode === 'reset_password') {
     return (
       <div className="min-h-screen bg-gradient-to-b from-emerald-800 via-emerald-700 to-slate-900 flex flex-col justify-center p-5 text-white">
@@ -949,140 +952,321 @@ export default function App() {
     );
   }
 
-  // SCHERMATA DI LOGIN / REGISTRAZIONE / RECUPERO PASSWORD
+  // LANDING PAGE DI CONVERSIONE + ACCESSO / REGISTRAZIONE
   if (!session) {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-emerald-800 via-emerald-700 to-slate-900 flex flex-col justify-between p-5 text-white">
-        <div className="max-w-md w-full mx-auto pt-6">
-          <div className="inline-flex items-center gap-2.5 bg-white/15 backdrop-blur-xs px-3.5 py-2 rounded-2xl mb-5">
-            <Wallet className="w-6 h-6 text-emerald-200" />
-            <span className="font-bold text-lg tracking-tight">Casa & Soldi</span>
-          </div>
-          <h1 className="text-3xl font-bold leading-tight mb-2">
-            Il bilancio della famiglia, sempre sotto controllo.
-          </h1>
-          <p className="text-emerald-100 text-sm">
-            Scopri subito quanto puoi spendere oggi senza pensieri, accantona le bollette e fatti
-            guidare dal tuo Coach AI.
-          </p>
-        </div>
-
-        <div className="max-w-md w-full mx-auto bg-white text-slate-800 rounded-3xl shadow-xl p-6 sm:p-8 my-6">
-          <h2 className="text-lg font-bold text-slate-900 mb-1">
-            {authMode === 'signup'
-              ? 'Crea il tuo spazio famiglia'
-              : authMode === 'forgot'
-              ? 'Recupera la password'
-              : 'Bentornato'}
-          </h2>
-          <p className="text-xs text-slate-500 mb-5">
-            {authMode === 'signup'
-              ? 'Registrati gratis in 30 secondi'
-              : authMode === 'forgot'
-              ? 'Inserisci la tua email per ricevere il link di ripristino'
-              : 'Accedi per gestire spese, bollette e obiettivi'}
-          </p>
-
-          <form onSubmit={handleAuth} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3.5 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                placeholder="nome@esempio.it"
-              />
-            </div>
-
-            {authMode !== 'forgot' && (
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-600">Password</label>
-                  {authMode === 'login' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMsg('');
-                        setAuthMode('forgot');
-                      }}
-                      className="text-xs font-medium text-emerald-700 hover:underline cursor-pointer"
-                    >
-                      Password dimenticata?
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  placeholder="Minimo 6 caratteri"
-                />
+      <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
+        {/* Top Bar Landing */}
+        <header className="bg-emerald-900 text-white border-b border-emerald-800/80">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="bg-emerald-500 text-white p-2 rounded-xl">
+                <Wallet className="w-5 h-5" />
               </div>
-            )}
-
-            {authMsg && (
-              <p
-                className={`text-xs p-3 rounded-xl border ${
-                  authMsgType === 'error'
-                    ? 'text-rose-800 bg-rose-50 border-rose-200'
-                    : 'text-emerald-900 bg-emerald-50 border-emerald-200'
-                }`}
-              >
-                {authMsg}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-semibold py-3 rounded-xl transition cursor-pointer shadow-sm"
-            >
-              {authLoading
-                ? 'Attendere...'
-                : authMode === 'signup'
-                ? 'Inizia Ora Gratis'
-                : authMode === 'forgot'
-                ? 'Invia Link di Recupero'
-                : 'Accedi'}
-            </button>
-          </form>
-
-          <div className="mt-5 space-y-2 text-center">
-            {authMode === 'forgot' ? (
+              <span className="font-bold text-lg tracking-tight">Casa & Soldi</span>
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <a href="#prezzi" className="hidden sm:inline text-emerald-100 hover:text-white">
+                Piani e Prezzi
+              </a>
               <button
                 type="button"
                 onClick={() => {
                   setAuthMsg('');
                   setAuthMode('login');
+                  document.getElementById('auth-box')?.scrollIntoView({ behavior: 'smooth' });
                 }}
-                className="text-xs font-medium text-slate-600 hover:text-emerald-700 cursor-pointer"
+                className="bg-white/10 hover:bg-white/20 text-white font-semibold px-3.5 py-2 rounded-xl cursor-pointer transition"
               >
-                ← Torna al login
+                Accedi
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMsg('');
-                  setAuthMode(authMode === 'signup' ? 'login' : 'signup');
-                }}
-                className="text-xs font-medium text-slate-600 hover:text-emerald-700 cursor-pointer"
-              >
-                {authMode === 'signup'
-                  ? 'Hai già un account? Accedi'
-                  : 'Non hai ancora un account? Registrati gratis'}
-              </button>
-            )}
+            </div>
           </div>
-        </div>
+        </header>
 
-        <div className="text-center text-[11px] text-emerald-200/80 pb-2 space-x-3">
-          <span>Casa & Soldi</span>
+        {/* Hero + Form Registrazione */}
+        <section className="bg-gradient-to-b from-emerald-900 via-emerald-800 to-slate-900 text-white py-10 sm:py-16 px-4 sm:px-6">
+          <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+            <div className="lg:col-span-7 space-y-5">
+              <div className="inline-flex items-center gap-2 bg-white/10 border border-white/15 px-3.5 py-1.5 rounded-full text-xs font-medium text-emerald-200">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Il bilancio di casa semplice, senza fogli Excel</span>
+              </div>
+
+              <h1 className="text-3xl sm:text-5xl font-extrabold leading-tight tracking-tight">
+                Sai subito quanto puoi spendere oggi, senza toccare i soldi delle bollette.
+              </h1>
+
+              <p className="text-emerald-100/90 text-sm sm:text-base max-w-xl leading-relaxed">
+                Registra entrate e spese in 5 secondi, accantona le scadenze in arrivo e chiedi al
+                Coach AI se puoi affrontare una spesa imprevista prima di farla.
+              </p>
+
+              {/* Anteprima concreta del valore */}
+              <div className="bg-white/10 backdrop-blur-xs border border-white/15 rounded-2xl p-4 sm:p-5 max-w-lg">
+                <div className="flex items-center justify-between text-xs text-emerald-200 mb-1">
+                  <span className="uppercase tracking-wider font-semibold">
+                    Esempio Disponibilità Reale Sicura
+                  </span>
+                  <ShieldCheck className="w-4 h-4 text-emerald-300" />
+                </div>
+                <div className="flex items-baseline justify-between gap-4">
+                  <p className="text-2xl sm:text-3xl font-extrabold">€ 640,00</p>
+                  <span className="text-xs bg-emerald-500/30 border border-emerald-400/30 px-2.5 py-1 rounded-lg font-semibold">
+                    Budget oggi: € 35,50/giorno
+                  </span>
+                </div>
+                <p className="text-[11px] text-emerald-200/80 mt-2">
+                  Calcolato automaticamente sottraendo spese già fatte e bollette in scadenza.
+                </p>
+              </div>
+            </div>
+
+            {/* Box Accesso / Registrazione */}
+            <div
+              id="auth-box"
+              className="lg:col-span-5 bg-white text-slate-800 rounded-3xl shadow-2xl p-6 sm:p-8"
+            >
+              <h2 className="text-xl font-bold text-slate-900 mb-1">
+                {authMode === 'signup'
+                  ? 'Inizia gratis in 30 secondi'
+                  : authMode === 'forgot'
+                  ? 'Recupera la password'
+                  : 'Bentornato'}
+              </h2>
+              <p className="text-xs text-slate-500 mb-5">
+                {authMode === 'signup'
+                  ? 'Nessuna carta richiesta per il Piano Base'
+                  : authMode === 'forgot'
+                  ? 'Inserisci la tua email per ricevere il link di ripristino'
+                  : 'Accedi al tuo spazio famiglia Casa & Soldi'}
+              </p>
+
+              <form onSubmit={handleAuth} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    placeholder="nome@esempio.it"
+                  />
+                </div>
+
+                {authMode !== 'forgot' && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-600">Password</label>
+                      {authMode === 'login' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMsg('');
+                            setAuthMode('forgot');
+                          }}
+                          className="text-xs font-medium text-emerald-700 hover:underline cursor-pointer"
+                        >
+                          Password dimenticata?
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full px-3.5 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      placeholder="Minimo 6 caratteri"
+                    />
+                  </div>
+                )}
+
+                {authMsg && (
+                  <p
+                    className={`text-xs p-3 rounded-xl border ${
+                      authMsgType === 'error'
+                        ? 'text-rose-800 bg-rose-50 border-rose-200'
+                        : 'text-emerald-900 bg-emerald-50 border-emerald-200'
+                    }`}
+                  >
+                    {authMsg}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-semibold py-3.5 rounded-xl transition cursor-pointer shadow-sm text-sm"
+                >
+                  {authLoading
+                    ? 'Attendere...'
+                    : authMode === 'signup'
+                    ? 'Crea Account Gratuito'
+                    : authMode === 'forgot'
+                    ? 'Invia Link di Recupero'
+                    : 'Accedi'}
+                </button>
+              </form>
+
+              <div className="mt-5 text-center">
+                {authMode === 'forgot' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMsg('');
+                      setAuthMode('login');
+                    }}
+                    className="text-xs font-medium text-slate-600 hover:text-emerald-700 cursor-pointer"
+                  >
+                    ← Torna al login
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMsg('');
+                      setAuthMode(authMode === 'signup' ? 'login' : 'signup');
+                    }}
+                    className="text-xs font-medium text-slate-600 hover:text-emerald-700 cursor-pointer"
+                  >
+                    {authMode === 'signup'
+                      ? 'Hai già un account? Accedi'
+                      : 'Non hai ancora un account? Registrati gratis'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Sezione Come Funziona */}
+        <section className="max-w-6xl mx-auto py-12 px-4 sm:px-6 space-y-8">
+          <div className="text-center max-w-2xl mx-auto space-y-2">
+            <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
+              Tutto quello che serve per non arrivare tirati a fine mese
+            </h2>
+            <p className="text-sm text-slate-500">
+              Pensato per chi vuole risposte immediate su spese, scadenze e risparmi di casa.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <h3 className="font-bold text-slate-900 text-base">Disponibilità Reale Sicura</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Non ti mostra solo il saldo attuale, ma quanto puoi davvero spendere ogni giorno
+                dopo aver protetto affitto, mutuo e bollette in scadenza.
+              </p>
+            </div>
+
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <h3 className="font-bold text-slate-900 text-base">Coach Finanziario AI</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Chiedi in linguaggio naturale "Posso permettermi 200 € imprevisti?" e ricevi subito
+                l'impatto reale sul budget giornaliero del mese.
+              </p>
+            </div>
+
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                <Users className="w-5 h-5" />
+              </div>
+              <h3 className="font-bold text-slate-900 text-base">Bilancio Condiviso in Famiglia</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Con il piano Pro inviti il tuo partner con un codice e gestite insieme spese,
+                scadenze e salvadanai con un solo abbonamento.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Sezione Prezzi Trasparente */}
+        <section id="prezzi" className="bg-white border-t border-slate-200 py-12 px-4 sm:px-6">
+          <div className="max-w-4xl mx-auto space-y-8">
+            <div className="text-center space-y-2">
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
+                Inizia gratis, passa a Pro quando vuoi
+              </h2>
+              <p className="text-sm text-slate-500">
+                Un solo abbonamento Pro copre tutta la famiglia. Disdici quando vuoi in 1 clic.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="border border-slate-200 rounded-3xl p-6 space-y-4 bg-slate-50/60">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Piano Base
+                  </span>
+                  <p className="text-3xl font-extrabold text-slate-900 mt-1">
+                    € 0 <span className="text-xs font-normal text-slate-500">/mese</span>
+                  </p>
+                </div>
+                <ul className="text-xs text-slate-600 space-y-2.5">
+                  <li>✓ Movimenti entrate e uscite illimitati</li>
+                  <li>✓ Calcolo disponibilità reale e budget giornaliero</li>
+                  <li>✓ 1 bolletta/scadenza accantonata</li>
+                  <li>✓ 1 obiettivo di risparmio</li>
+                  <li>✓ 3 domande/mese al Coach AI</li>
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signup');
+                    document.getElementById('auth-box')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Inizia Gratis
+                </button>
+              </div>
+
+              <div className="border-2 border-emerald-600 rounded-3xl p-6 space-y-4 bg-emerald-50/30 relative">
+                <span className="absolute -top-3 right-5 bg-emerald-600 text-white text-[10px] font-bold px-3 py-1 rounded-full">
+                  PIÙ SCELTO
+                </span>
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                    Casa & Soldi Pro
+                  </span>
+                  <p className="text-3xl font-extrabold text-slate-900 mt-1">
+                    € 4,99 <span className="text-xs font-normal text-slate-500">/mese</span>
+                  </p>
+                </div>
+                <ul className="text-xs text-slate-700 space-y-2.5 font-medium">
+                  <li>✓ Coach Finanziario AI illimitato</li>
+                  <li>✓ Bollette e scadenze illimitate</li>
+                  <li>✓ Obiettivi di risparmio illimitati</li>
+                  <li>✓ Condivisione famiglia inclusa (2+ persone)</li>
+                  <li>✓ Gestione abbonamento e fatture con 1 clic</li>
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signup');
+                    document.getElementById('auth-box')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Registrati e Attiva Pro
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Footer Landing */}
+        <footer className="mt-auto bg-slate-900 text-slate-400 py-6 px-4 text-center text-xs space-x-3">
+          <span>© {new Date().getFullYear()} Casa & Soldi</span>
           <span>•</span>
           <button
             type="button"
@@ -1099,7 +1283,7 @@ export default function App() {
           >
             Termini di Servizio
           </button>
-        </div>
+        </footer>
 
         {legalModal && <LegalModal type={legalModal} onClose={() => setLegalModal(null)} />}
       </div>
@@ -1276,7 +1460,6 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2.5">
-          {/* Badge Piano SaaS */}
           {isPro ? (
             <button
               type="button"
@@ -1303,7 +1486,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Pulsante Famiglia */}
           <button
             type="button"
             onClick={() => {
@@ -1336,7 +1518,6 @@ export default function App() {
       </header>
 
       <main className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
-        {/* Banner esito pagamento Stripe */}
         {checkoutBanner && (
           <div
             className={`p-4 rounded-2xl border flex items-center justify-between gap-3 text-xs sm:text-sm ${
@@ -1679,7 +1860,8 @@ export default function App() {
                     }}
                     className="text-[11px] bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg text-amber-300 font-semibold cursor-pointer"
                   >
-                    {remainingAiQuestions} {remainingAiQuestions === 1 ? 'domanda rimasta' : 'domande rimaste'}
+                    {remainingAiQuestions}{' '}
+                    {remainingAiQuestions === 1 ? 'domanda rimasta' : 'domande rimaste'}
                   </button>
                 )}
               </div>
@@ -2156,34 +2338,58 @@ export default function App() {
               </button>
             </div>
 
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
-              <span className="text-xs font-semibold text-slate-600 block">
-                Il tuo codice invito famiglia
-              </span>
-              <div className="flex items-center justify-between gap-2">
-                <code className="text-lg font-extrabold tracking-widest text-emerald-700 bg-white px-3.5 py-2 rounded-xl border border-slate-200">
-                  {inviteCode || '--------'}
-                </code>
+            {isPro ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+                <span className="text-xs font-semibold text-slate-600 block">
+                  Il tuo codice invito famiglia
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <code className="text-lg font-extrabold tracking-widest text-emerald-700 bg-white px-3.5 py-2 rounded-xl border border-slate-200">
+                    {inviteCode || 'ATTIVO'}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!inviteCode) return;
+                      navigator.clipboard.writeText(inviteCode);
+                      setCopiedCode(true);
+                      setTimeout(() => setCopiedCode(false), 2000);
+                    }}
+                    className="flex items-center gap-1.5 bg-slate-900 text-white px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {copiedCode ? 'Copiato!' : 'Copia'}
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Invia questo codice al tuo partner: dopo essersi registrato potrà inserirlo qui
+                  sotto per condividere entrate, spese e bollette.
+                </p>
+              </div>
+            ) : (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center gap-2 text-amber-900 text-xs font-bold">
+                  <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>Codice invito famiglia riservato al piano Pro</span>
+                </div>
+                <p className="text-xs text-amber-800/90 leading-relaxed">
+                  Con <strong>Casa & Soldi Pro (4,99 €/mese)</strong> sblocchi il codice invito per
+                  collegare il tuo partner allo stesso bilancio familiare.
+                </p>
                 <button
                   type="button"
                   onClick={() => {
-                    if (!inviteCode) return;
-                    navigator.clipboard.writeText(inviteCode);
-                    setCopiedCode(true);
-                    setTimeout(() => setCopiedCode(false), 2000);
+                    setFamilyModalOpen(false);
+                    openPricingWithReason(
+                      'La condivisione del bilancio in famiglia è inclusa in Casa & Soldi Pro (4,99 €/mese).'
+                    );
                   }}
-                  className="flex items-center gap-1.5 bg-slate-900 text-white px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl text-xs font-bold cursor-pointer"
                 >
-                  <Copy className="w-3.5 h-3.5" />
-                  {copiedCode ? 'Copiato!' : 'Copia'}
+                  Passa a Pro per invitare il partner
                 </button>
               </div>
-              <p className="text-[11px] text-slate-400">
-                {isPro
-                  ? 'Invia questo codice al tuo partner: dopo essersi registrato potrà inserirlo qui sotto per condividere entrate, spese e bollette.'
-                  : 'Condivisione familiare inclusa in Casa & Soldi Pro: passa a Pro per unirti a un bilancio condiviso.'}
-              </p>
-            </div>
+            )}
 
             <form onSubmit={handleJoinFamily} className="space-y-2.5 border-t border-slate-100 pt-4">
               <label className="block text-xs font-semibold text-slate-700">

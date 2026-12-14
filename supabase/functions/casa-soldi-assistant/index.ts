@@ -22,14 +22,11 @@ serve(async (req) => {
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const authHeader = req.headers.get("Authorization") ?? "";
 
     const supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     });
-
-    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
 
     const {
       data: { user },
@@ -43,70 +40,32 @@ serve(async (req) => {
       );
     }
 
-    const { data: memberRow, error: memberErr } = await supabaseClient
-      .from("family_members")
-      .select("family_id")
-      .eq("family_id", familyId)
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const { data: quotaRows, error: quotaErr } = await supabaseClient.rpc(
+      "consume_ai_quota",
+      {
+        p_family_id: familyId,
+        p_free_limit: FREE_AI_LIMIT_PER_MONTH,
+      }
+    );
 
-    if (memberErr || !memberRow) {
+    if (quotaErr) {
       return new Response(
-        JSON.stringify({ error: "Non hai i permessi per accedere a questa famiglia." }),
-        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({
+          error: `Impossibile verificare il piano della famiglia: ${quotaErr.message}`,
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    const currentMonthKey = new Date().toISOString().slice(0, 7);
-
-    const { data: subData } = await supabaseAdmin
-      .from("subscriptions")
-      .select("plan, status")
-      .eq("family_id", familyId)
-      .maybeSingle();
-
-    const isPro =
-      subData?.plan === "pro" &&
-      (subData?.status === "active" || subData?.status === "trialing");
-
-    if (!isPro) {
-      const { data: famData, error: famErr } = await supabaseAdmin
-        .from("families")
-        .select("ai_usage_month, ai_usage_count")
-        .eq("id", familyId)
-        .single();
-
-      if (famErr || !famData) {
-        return new Response(
-          JSON.stringify({ error: "Impossibile verificare il piano della famiglia." }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      const usedThisMonth =
-        famData.ai_usage_month === currentMonthKey ? Number(famData.ai_usage_count || 0) : 0;
-
-      if (usedThisMonth >= FREE_AI_LIMIT_PER_MONTH) {
-        return new Response(
-          JSON.stringify({
-            error: `Hai raggiunto il limite di ${FREE_AI_LIMIT_PER_MONTH} domande mensili al Coach AI del Piano Base. Passa a Casa & Soldi Pro per domande illimitate.`,
-            code: "FREE_AI_LIMIT_REACHED",
-          }),
-          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      const { error: updateUsageErr } = await supabaseAdmin
-        .from("families")
-        .update({
-          ai_usage_month: currentMonthKey,
-          ai_usage_count: usedThisMonth + 1,
-        })
-        .eq("id", familyId);
-
-      if (updateUsageErr) {
-        throw updateUsageErr;
-      }
+    const quota = Array.isArray(quotaRows) ? quotaRows[0] : quotaRows;
+    if (!quota?.allowed) {
+      return new Response(
+        JSON.stringify({
+          error: `Hai raggiunto il limite di ${FREE_AI_LIMIT_PER_MONTH} domande mensili al Coach AI del Piano Base. Passa a Casa & Soldi Pro per domande illimitate.`,
+          code: "FREE_AI_LIMIT_REACHED",
+        }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
     const { data: snapshot, error } = await supabaseClient.rpc(
@@ -213,9 +172,17 @@ REGOLE:
       reply = buildLocalCoachReply(message);
     }
 
-    return new Response(JSON.stringify({ reply, snapshot }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({
+        reply,
+        snapshot,
+        remaining: quota.remaining,
+        isPro: quota.is_pro,
+      }),
+      {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      }
+    );
   } catch (err: any) {
     return new Response(JSON.stringify({ error: err.message }), {
       status: 400,

@@ -87,7 +87,6 @@ function FormattedAIMessage({ text }: { text: string }) {
   const lines = text.split('\n');
 
   const renderInline = (line: string) => {
-    // Rimuove asterischi singoli (*parola*) lasciando il testo pulito e gestisce **grassetto**
     const withoutSingleItalic = line.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '$1');
     const cleaned = withoutSingleItalic.replace(/\*\*(?!.*?\*\*)/g, '');
     const parts = cleaned.split(/(\*\*[^*]+\*\*)/g);
@@ -126,7 +125,6 @@ function FormattedAIMessage({ text }: { text: string }) {
   );
 }
 
-// Grafico ad anello SVG leggero e nitido su mobile e desktop
 function ExpenseDonutChart({
   items,
   totalSpent,
@@ -213,11 +211,9 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authMsg, setAuthMsg] = useState('');
 
-  // Navigazione mobile & modale rapido
   const [activeTab, setActiveTab] = useState<MobileTab>('home');
   const [quickModalOpen, setQuickModalOpen] = useState(false);
 
-  // Dati app
   const [familyId, setFamilyId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -226,7 +222,6 @@ export default function App() {
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
 
-  // Form nuova transazione
   const [txType, setTxType] = useState<'expense' | 'income'>('expense');
   const [txAmount, setTxAmount] = useState('');
   const [txDesc, setTxDesc] = useState('');
@@ -234,7 +229,6 @@ export default function App() {
   const [savingTx, setSavingTx] = useState(false);
   const [txError, setTxError] = useState('');
 
-  // Form nuova bolletta / scadenza
   const [billTitle, setBillTitle] = useState('');
   const [billAmount, setBillAmount] = useState('');
   const [billDueDay, setBillDueDay] = useState<string>(() =>
@@ -243,18 +237,15 @@ export default function App() {
   const [savingBill, setSavingBill] = useState(false);
   const [billError, setBillError] = useState('');
 
-  // Modifica budget categoria
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingBudgetValue, setEditingBudgetValue] = useState('');
 
-  // Form nuovo obiettivo di risparmio
   const [goalName, setGoalName] = useState('');
   const [goalTarget, setGoalTarget] = useState('');
   const [goalInitial, setGoalInitial] = useState('');
   const [savingGoal, setSavingGoal] = useState(false);
   const [goalError, setGoalError] = useState('');
 
-  // Chat Assistente AI
   const [chatInput, setChatInput] = useState('');
   const [messages, setMessages] = useState<{ role: 'user' | 'ai'; text: string }[]>([
     {
@@ -615,7 +606,6 @@ export default function App() {
     setAiLoading(false);
   }
 
-  // SCHERMATA DI LOGIN / REGISTRAZIONE MOBILE-FIRST
   if (!session) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-emerald-800 via-emerald-700 to-slate-900 flex flex-col justify-between p-5 text-white">
@@ -702,7 +692,45 @@ export default function App() {
   const filteredCategories = categories.filter((c) => c.type === txType);
   const totalUpcomingBills = bills.reduce((acc, b) => acc + Number(b.estimated_amount || 0), 0);
   const totalGoalsSaved = goals.reduce((acc, g) => acc + Number(g.current_amount || 0), 0);
-  const totalSpentMonth = Number(snapshot?.spese_effettuate ?? 0);
+
+  // Calcolo dai movimenti del mese corrente con fallback sicuro rispetto allo snapshot RPC
+  const now = new Date();
+  const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const fallbackDaysLeft = Math.max(daysInMonth - now.getDate() + 1, 1);
+
+  const monthTransactions = transactions.filter((t) =>
+    (t.transaction_date || '').startsWith(currentYearMonth)
+  );
+  const calcIncome = monthTransactions
+    .filter((t) => t.type === 'income')
+    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+  const calcExpense = monthTransactions
+    .filter((t) => t.type === 'expense')
+    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+
+  const displayIncome =
+    Number(snapshot?.entrate_mese ?? 0) > 0 ? Number(snapshot?.entrate_mese) : calcIncome;
+  const displayExpense =
+    Number(snapshot?.spese_effettuate ?? 0) > 0 ? Number(snapshot?.spese_effettuate) : calcExpense;
+  const displayBills =
+    Number(snapshot?.bollette_ancora_da_pagare ?? 0) > 0
+      ? Number(snapshot?.bollette_ancora_da_pagare)
+      : totalUpcomingBills;
+  const displayDaysLeft =
+    Number(snapshot?.giorni_rimanenti_nel_mese ?? 0) > 0
+      ? Number(snapshot?.giorni_rimanenti_nel_mese)
+      : fallbackDaysLeft;
+  const displaySafeAvailable =
+    Number(snapshot?.disponibilita_reale_sicura ?? 0) !== 0
+      ? Number(snapshot?.disponibilita_reale_sicura)
+      : displayIncome - displayExpense - displayBills;
+  const displayDailyBudget =
+    Number(snapshot?.budget_giornaliero_consigliato ?? 0) !== 0
+      ? Number(snapshot?.budget_giornaliero_consigliato)
+      : displaySafeAvailable / displayDaysLeft;
+
+  const totalSpentMonth = displayExpense;
 
   const expenseByCategory = categories
     .filter((c) => c.type === 'expense')
@@ -820,7 +848,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 pb-24 lg:pb-10">
-      {/* Top App Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 py-3.5 flex items-center justify-between">
         <div className="flex items-center gap-2 text-emerald-700 font-bold text-lg sm:text-xl">
           <div className="bg-emerald-600 text-white p-1.5 rounded-xl">
@@ -842,14 +869,12 @@ export default function App() {
       </header>
 
       <main className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
-        {/* HERO CARD + 3 KPI (Sempre visibili su Desktop, su Mobile nella tab Home) */}
         <section
           className={`${
             activeTab === 'home' ? 'block' : 'hidden lg:block'
           } space-y-4`}
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Hero Card Disponibilità Reale Sicura */}
             <div className="lg:col-span-5 bg-gradient-to-br from-emerald-700 via-emerald-700 to-emerald-900 text-white p-5 sm:p-6 rounded-2xl shadow-md flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between text-emerald-100 text-xs font-medium mb-2">
@@ -857,7 +882,7 @@ export default function App() {
                   <ShieldCheck className="w-5 h-5 text-emerald-200" />
                 </div>
                 <p className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-                  € {(snapshot?.disponibilita_reale_sicura ?? 0).toFixed(2)}
+                  € {displaySafeAvailable.toFixed(2)}
                 </p>
               </div>
 
@@ -865,16 +890,15 @@ export default function App() {
                 <div>
                   <span className="text-emerald-200 block">Budget consigliato oggi</span>
                   <strong className="text-base font-bold text-white">
-                    € {(snapshot?.budget_giornaliero_consigliato ?? 0).toFixed(2)}/giorno
+                    € {displayDailyBudget.toFixed(2)}/giorno
                   </strong>
                 </div>
                 <span className="bg-white/15 px-3 py-1.5 rounded-xl font-semibold">
-                  {snapshot?.giorni_rimanenti_nel_mese ?? 0} gg rimasti
+                  {displayDaysLeft} gg rimasti
                 </span>
               </div>
             </div>
 
-            {/* 3 Card Secondarie */}
             <div className="lg:col-span-7 grid grid-cols-3 gap-2.5 sm:gap-4">
               <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col justify-between">
                 <div className="flex items-center justify-between text-slate-500 text-xs mb-2">
@@ -883,7 +907,7 @@ export default function App() {
                 </div>
                 <div>
                   <p className="text-base sm:text-2xl font-bold text-slate-900 truncate">
-                    € {(snapshot?.entrate_mese ?? 0).toFixed(2)}
+                    € {displayIncome.toFixed(2)}
                   </p>
                   <p className="text-[11px] text-emerald-600 font-medium mt-0.5">Mese corrente</p>
                 </div>
@@ -896,7 +920,7 @@ export default function App() {
                 </div>
                 <div>
                   <p className="text-base sm:text-2xl font-bold text-slate-900 truncate">
-                    € {(snapshot?.spese_effettuate ?? 0).toFixed(2)}
+                    € {displayExpense.toFixed(2)}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">Già uscite</p>
                 </div>
@@ -909,7 +933,7 @@ export default function App() {
                 </div>
                 <div>
                   <p className="text-base sm:text-2xl font-bold text-amber-600 truncate">
-                    € {(snapshot?.bollette_ancora_da_pagare ?? totalUpcomingBills).toFixed(2)}
+                    € {displayBills.toFixed(2)}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     {bills.length} {bills.length === 1 ? 'scadenza' : 'scadenze'}
@@ -919,7 +943,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Azioni Rapide su Mobile nella Home */}
           <div className="grid grid-cols-2 gap-2.5 lg:hidden">
             <button
               type="button"
@@ -943,11 +966,8 @@ export default function App() {
           </div>
         </section>
 
-        {/* GRIGLIA CONTENUTI PRINCIPALI */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* COLONNA SINISTRA */}
           <div className="lg:col-span-5 space-y-6">
-            {/* Form Registra Movimento (Desktop sempre visibile, Mobile nella tab Movimenti) */}
             <div
               className={`${
                 activeTab === 'movimenti' ? 'block' : 'hidden lg:block'
@@ -960,7 +980,6 @@ export default function App() {
               {renderTransactionForm(false)}
             </div>
 
-            {/* Bollette & Scadenze in Arrivo (Desktop sempre visibile, Mobile nella tab Pianifica) */}
             <div
               className={`${
                 activeTab === 'pianifica' ? 'block' : 'hidden lg:block'
@@ -1059,7 +1078,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Ultimi Movimenti (Desktop sempre visibile, Mobile su Home e Movimenti) */}
             <div
               className={`${
                 activeTab === 'home' || activeTab === 'movimenti' ? 'block' : 'hidden lg:block'
@@ -1130,9 +1148,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* COLONNA DESTRA */}
           <div className="lg:col-span-7 space-y-6">
-            {/* Casa & Soldi Assistant (Desktop sempre visibile, Mobile nella tab Coach) */}
             <div
               className={`${
                 activeTab === 'coach' ? 'flex' : 'hidden lg:flex'
@@ -1214,7 +1230,6 @@ export default function App() {
               </form>
             </div>
 
-            {/* Grafico + Ripartizione Spese & Budget Categorie (Desktop sempre, Mobile su Home & Pianifica) */}
             <div
               className={`${
                 activeTab === 'home' || activeTab === 'pianifica' ? 'block' : 'hidden lg:block'
@@ -1305,7 +1320,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Obiettivi di Risparmio (Desktop sempre visibile, Mobile nella tab Pianifica) */}
             <div
               className={`${
                 activeTab === 'pianifica' ? 'block' : 'hidden lg:block'
@@ -1425,7 +1439,6 @@ export default function App() {
         </div>
       </main>
 
-      {/* MODALE RAPIDO AGGIUNGI MOVIMENTO (Su Mobile e Desktop) */}
       {quickModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4">
@@ -1444,7 +1457,6 @@ export default function App() {
         </div>
       )}
 
-      {/* BOTTOM NAVIGATION BAR MOBILE-FIRST (Nascosta su Desktop lg+) */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around">
         <button
           type="button"
@@ -1468,7 +1480,6 @@ export default function App() {
           <span>Movimenti</span>
         </button>
 
-        {/* Pulsante centrale rapido "+" */}
         <button
           type="button"
           onClick={() => setQuickModalOpen(true)}
